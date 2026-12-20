@@ -4,6 +4,8 @@ from supabase import create_client, Client
 from pathlib import Path
 import uuid
 import html as html_lib
+import re
+import streamlit.components.v1 as components
 
 # ============================================
 # Klucze
@@ -72,6 +74,58 @@ def format_date_pl(data_str):
         return f"{date_display} · {weekday}"
     except Exception:
         return data_str
+
+MIESIACE = ["Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec",
+            "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień"]
+
+def format_month_pl(data_str):
+    try:
+        d = datetime.strptime(data_str, "%Y-%m-%d")
+        return f"{MIESIACE[d.month - 1]} {d.year}"
+    except Exception:
+        return "Inne"
+
+def entry_preview(wpis, limit=60):
+    """Krótki podgląd wpisu do panelu bocznego (jedna linia)."""
+    tekst = " ".join((wpis.get("opis") or "").split())
+    if not tekst:
+        return "📷 Zdjęcia" if wpis.get("zdjecia") else "Brak treści"
+    if len(tekst) > limit:
+        tekst = tekst[:limit].rstrip() + "…"
+    # znaki specjalne Markdown mają być widoczne jako zwykły tekst
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|~$:<>&])", r"\\\1", tekst)
+
+def clear_search():
+    st.session_state.search_days = ""
+    st.session_state.last_filter = ""
+    st.session_state.page_idx = 0
+
+def open_entry(idx):
+    """Otwiera kartkę wybraną w panelu bocznym."""
+    clear_search()
+    st.session_state.page_idx = idx
+    st.session_state.scroll_to_card = True
+
+def scroll_to_card():
+    """Przewija do kartki, a na telefonie dodatkowo zamyka panel boczny."""
+    skrypt = f"""
+    <script>
+        // {uuid.uuid4()} - unikalny znacznik, żeby skrypt wykonał się przy każdym kliknięciu
+        const doc = window.parent.document;
+        if (window.parent.innerWidth < 768) {{
+            const btn = doc.querySelector('[data-testid="stSidebarCollapseButton"] button');
+            if (btn) btn.click();
+        }}
+        setTimeout(() => {{
+            const el = doc.getElementById("kartka");
+            if (el) el.scrollIntoView({{behavior: "smooth", block: "start"}});
+        }}, 300);
+    </script>
+    """
+    if hasattr(st, "iframe"):  # nowsze wersje Streamlit
+        st.iframe(skrypt, height=1)
+    else:
+        components.html(skrypt, height=0)
 
 # ============================================
 # Przełącznik motywu
@@ -190,6 +244,22 @@ def get_css(theme):
                 color: #ccc !important;
                 border: 1px solid #333 !important;
             }}
+            section[data-testid="stSidebar"] {{ background-color: #141414 !important; border-right: 1px solid #2a2a2a; }}
+            [data-testid="stSidebarCollapseButton"] * {{ color: #d0d0d0 !important; }}
+            section[data-testid="stSidebar"] .stButton button {{
+                justify-content: flex-start !important;
+                text-align: left !important;
+                background: transparent !important;
+                border: 1px solid transparent !important;
+                padding: 0.4rem 0.7rem !important;
+            }}
+            section[data-testid="stSidebar"] .stButton button > div {{ justify-content: flex-start !important; }}
+            section[data-testid="stSidebar"] .stButton button p {{ text-align: left; color: #d0d0d0 !important; }}
+            section[data-testid="stSidebar"] .stButton button:hover {{ background: #222 !important; }}
+            section[data-testid="stSidebar"] .stButton button[kind="primary"] {{
+                background: #2a2a2a !important;
+                border-color: #555 !important;
+            }}
             {flip_anim}
         </style>
         """
@@ -278,6 +348,22 @@ def get_css(theme):
                 color: #333 !important;
                 border: 1px solid #ddd !important;
             }}
+            section[data-testid="stSidebar"] {{ background-color: #efefef !important; border-right: 1px solid #ddd; }}
+            [data-testid="stSidebarCollapseButton"] * {{ color: #333 !important; }}
+            section[data-testid="stSidebar"] .stButton button {{
+                justify-content: flex-start !important;
+                text-align: left !important;
+                background: transparent !important;
+                border: 1px solid transparent !important;
+                padding: 0.4rem 0.7rem !important;
+            }}
+            section[data-testid="stSidebar"] .stButton button > div {{ justify-content: flex-start !important; }}
+            section[data-testid="stSidebar"] .stButton button p {{ text-align: left; color: #333 !important; }}
+            section[data-testid="stSidebar"] .stButton button:hover {{ background: #e4e4e4 !important; }}
+            section[data-testid="stSidebar"] .stButton button[kind="primary"] {{
+                background: #fff !important;
+                border-color: #bbb !important;
+            }}
             {flip_anim}
         </style>
         """
@@ -350,10 +436,7 @@ with tab1:
             )
         with clear_col:
             st.write("")
-            if st.button("Wyczyść", key="clear_search"):
-                st.session_state.search_days = ""
-                st.session_state.page_idx = 0
-                st.rerun()
+            st.button("Wyczyść", key="clear_search", on_click=clear_search)
 
         # Filtrowanie
         filtered = entries
@@ -382,6 +465,11 @@ with tab1:
 
             idx = st.session_state.page_idx
             wpis = filtered[idx]
+
+            # --- Kotwica: tu przewija kliknięcie w panelu bocznym ---
+            st.markdown("<div id='kartka' style='scroll-margin-top:4rem;'></div>", unsafe_allow_html=True)
+            if st.session_state.pop("scroll_to_card", False):
+                scroll_to_card()
 
             # --- Nawigacja strzałkami ---
             nav_left, nav_center, nav_right = st.columns([1, 3, 1])
@@ -494,3 +582,35 @@ with tab2:
             with cols[idx % 4]:
                 st.image(photo["url"], use_container_width=True)
                 st.caption(photo["data"])
+
+# ============================================
+# PANEL BOCZNY: lista dni (najnowsze na górze)
+# ============================================
+# Jest na końcu pliku, bo dopiero tutaj wiadomo, która kartka jest otwarta.
+with st.sidebar:
+    st.subheader("Wszystkie dni")
+
+    if not entries:
+        st.caption("Brak wpisów.")
+    else:
+        st.caption(f"Liczba wpisów: {len(entries)} · od najnowszego")
+
+        # id otwartej kartki (przy wyszukiwaniu bez wyników żadna nie jest otwarta)
+        otwarta_id = filtered[st.session_state.page_idx]["id"] if filtered else None
+
+        poprzedni_miesiac = None
+        for i in range(len(entries) - 1, -1, -1):
+            wpis_lista = entries[i]
+            miesiac = format_month_pl(wpis_lista["data"])
+            if miesiac != poprzedni_miesiac:
+                st.markdown(f"**{miesiac}**")
+                poprzedni_miesiac = miesiac
+
+            st.button(
+                f"**{format_date_pl(wpis_lista['data'])}**  \n{entry_preview(wpis_lista)}",
+                key=f"dzien_{wpis_lista['id']}",
+                type="primary" if wpis_lista["id"] == otwarta_id else "secondary",
+                on_click=open_entry,
+                args=(i,),
+                use_container_width=True
+            )
